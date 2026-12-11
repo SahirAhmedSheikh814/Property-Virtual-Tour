@@ -1,215 +1,220 @@
-import Header from '@/components/header'
-import { Button } from '@/components/ui/button'
-import Clouds from '@/components/ui/Clouds'
-import { Plus, Minus, X } from 'lucide-react'
-import { useState, useRef, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
-import LoadingScreen from './LoadingScreen'
-import { motion, AnimatePresence } from 'framer-motion'
-import SvgMarker from '@/components/SVGMaker'
-import { useIsMobile } from '@/hooks/use-mobile'
+import Header from "@/components/header";
+import Clouds from "@/components/ui/Clouds";
+import SvgMarker from "@/components/SVGMaker";
+import LoadingScreen from "./LoadingScreen";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowRight, MapPin, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  TransformComponent,
+  TransformWrapper,
+  type ReactZoomPanPinchContentRef,
+} from "react-zoom-pan-pinch";
 
 const ParentMap = () => {
-    const [enterred, setEnterred] = useState<boolean>(false)
-    const [modal, setModal] = useState<boolean>(false)
-    const [isClient, setIsClient] = useState(false)
-    const navigate = useNavigate()
-    const isMobile = useIsMobile()
-    const containerRef = useRef<HTMLDivElement>(null)
-    const transformComponentRef = useRef<any>(null)
+  const [entered, setEntered] = useState(false);
+  const [modal, setModal] = useState(false);
+  const [showHint, setShowHint] = useState(true);
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const transformComponentRef = useRef<ReactZoomPanPinchContentRef | null>(null);
 
-    // Fix for initial scale issue
-    const initScale = isMobile ? 3 : 1
-    const minScale = isMobile ? 2 : 1
-    const maxScale = 4
-    const [scale, setScale] = useState(initScale)
+  const initScale = isMobile ? 2.4 : 1;
+  const minScale = isMobile ? 1.5 : 1;
+  const maxScale = 4;
+  const [scale, setScale] = useState(initScale);
 
-    useEffect(() => {
-        setIsClient(true)
-    }, [])
+  return (
+    <>
+      <AnimatePresence>
+        {!entered && (
+          <LoadingScreen
+            onEnter={() => setEntered(true)}
+            preloadUrl="/assets/city/1-TOP VIEW.webp"
+          />
+        )}
+      </AnimatePresence>
 
-    return (
-        <>
-            {
-                !enterred &&
-                <LoadingScreen onEnter={() => setEnterred(true)} />
-            }
-            <>
-                <Clouds />
-                <Header showBackButton={false} />
-                {/* Interactive Map Container */}
-                <motion.div
-                    className='relative w-full h-screen overflow-hidden'
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.8, ease: "easeOut" }}
-                    ref={containerRef}>
-                    <div
-                        className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-                        style={{
-                            backgroundImage: 'url("/assets/city/1-TOP VIEW.jpeg")',
-                            filter: 'blur(10px)',
-                        }}
-                    />
-                    {isClient && (
-                        <TransformWrapper
-                            initialScale={initScale}
-                            minScale={minScale}
-                            maxScale={4}
-                            limitToBounds={true}
-                            centerOnInit={true}
-                            centerZoomedOut={false}
-                            panning={{
-                                disabled: false,
-                            }}
-                            disablePadding={true}
-                            wheel={{ step: 0.2 }}
-                            doubleClick={{ disabled: false }}
-                            ref={transformComponentRef}
-                            onTransformed={({ instance }) => {
-                                setScale(instance.transformState.scale)
-                            }}
-                        >
-                            {({ zoomIn, zoomOut }) => {
-                                const isMaxZoom = scale >= maxScale
-                                const isMinZoom = scale <= minScale
-                                return (
-                                    <>
-                                        {/* Custom Controls */}
-                                        <div className="absolute bottom-2 left-2 z-20 flex flex-col gap-2 bg-black/40 backdrop-blur-md rounded-lg p-2">
+      <div className="relative h-screen w-full overflow-hidden bg-[#0a0e17]">
+        <Clouds />
+        <Header
+          showBackButton={false}
+          title="Masterplan Aerial View"
+          subtitle="Pen Technologies • Portfolio"
+          onResetView={() => transformComponentRef.current?.resetTransform?.()}
+          onToggleInfo={() => setShowHint((prev) => !prev)}
+        />
 
-                                            {/* Zoom In */}
-                                            <Button
-                                                onClick={() => zoomIn()}
-                                                disabled={isMaxZoom}
-                                                className="p-3 bg-white/10 hover:bg-white/20 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
-                                                size="icon"
-                                            >
-                                                <Plus className="h-5 w-5 text-white" />
-                                            </Button>
+        <motion.div
+          className="relative h-full w-full overflow-hidden"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.7, ease: "easeOut" }}
+        >
+          <TransformWrapper
+              initialScale={initScale}
+              minScale={minScale}
+              maxScale={maxScale}
+              limitToBounds={true}
+              centerOnInit={true}
+              centerZoomedOut={false}
+              panning={{ disabled: false }}
+              disablePadding={true}
+              wheel={{ step: 0.2 }}
+              doubleClick={{ disabled: false }}
+              ref={transformComponentRef}
+              onTransformed={({ instance }) => {
+                setScale(instance.transformState.scale);
+              }}
+            >
+              {({ zoomIn, zoomOut, resetTransform }) => {
+                const isMaxZoom = scale >= maxScale;
+                const isMinZoom = scale <= minScale;
 
-                                            {/* Zoom Out */}
-                                            <Button
-                                                onClick={() => zoomOut()}
-                                                disabled={isMinZoom}
-                                                className="p-3 bg-white/10 hover:bg-white/20 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed"
-                                                size="icon"
-                                            >
-                                                <Minus className="h-5 w-5 text-white" />
-                                            </Button>
+                return (
+                  <>
+                    {/* Floating Bottom-Left Zoom Controls */}
+                    <div className="glass-pill fixed bottom-4 left-4 z-30 flex flex-col gap-1.5 rounded-2xl p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => zoomIn()}
+                        disabled={isMaxZoom}
+                        title="Zoom in"
+                        aria-label="Zoom in"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/6 text-white transition-colors hover:bg-white/14 disabled:opacity-35 cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4 text-[#c9a465]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => zoomOut()}
+                        disabled={isMinZoom}
+                        title="Zoom out"
+                        aria-label="Zoom out"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/6 text-white transition-colors hover:bg-white/14 disabled:opacity-35 cursor-pointer"
+                      >
+                        <Minus className="h-4 w-4 text-[#c9a465]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => resetTransform()}
+                        title="Reset zoom"
+                        aria-label="Reset zoom"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/6 text-slate-300 transition-colors hover:bg-white/14 hover:text-white cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
 
-                                        </div>
-
-                                        {/* Zoom Indicator */}
-                                        <div className="absolute top-2 left-1/2 transform -translate-x-1/2 z-20 bg-black/40 backdrop-blur-md px-4 py-2 rounded-full text-white text-sm">
-                                            Drag to pan • Use buttons or scroll to zoom
-                                        </div>
-
-                                        <TransformComponent
-                                            wrapperStyle={{
-                                                width: '100%',
-                                                height: '100%',
-                                            }}
-                                            contentStyle={{
-                                                width: '100%',
-                                                height: '100%',
-                                            }}
-                                        >
-                                            <div className="relative">
-                                                <motion.img
-                                                    src="/assets/city/1-TOP VIEW.jpeg"
-                                                    alt="Map"
-                                                    className="w-full h-full object-contain"
-                                                    draggable={false}
-                                                    initial={{ scale: 1.05, opacity: 0 }}
-                                                    animate={{ scale: 1, opacity: 1 }}
-                                                    transition={{ duration: 1, ease: "easeOut" }}
-                                                />
-                                                {/* SVG Overlay - Scaled to match image */}
-                                                <svg
-                                                    className="absolute top-0 left-0 w-full h-full"
-                                                    viewBox="0 0 1920 1080"
-                                                    preserveAspectRatio="xMidYMid meet">
-
-                                                    <g
-                                                        className="highlight-group cursor-pointer"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation()
-                                                            setModal(!modal)
-                                                        }}
-                                                    >
-                                                        <SvgMarker x={1320} y={500} label='RR' />
-                                                        {/* <polygon points="1600,500 1920,500 1920,580 1600,580" /> */}
-                                                        <polygon points="1170,500 1520,500 1520,1040 1170,1040" />
-                                                    </g>
-                                                </svg>
-                                            </div>
-                                        </TransformComponent>
-                                    </>
-                                )
-                            }}
-                        </TransformWrapper>
-                    )}
-                </motion.div>
-
-                {/* Modals */}
-                <AnimatePresence>
-                    {modal && (
+                    {/* Subtle Instruction Pill */}
+                    <AnimatePresence>
+                      {showHint && (
                         <motion.div
-                            initial={{ opacity: 0, y: 60, scale: 0.95 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 40, scale: 0.95 }}
-                            transition={{ duration: 0.35, ease: "easeOut" }}
-                            className="fixed bottom-2 right-2 z-50 bg-black/40 backdrop-blur-md p-4 rounded-lg min-h-40 w-80"
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 8 }}
+                          className="glass-pill fixed bottom-4 left-1/2 z-20 hidden -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-xs text-slate-300 md:flex"
                         >
-                            <Button
-                                size={'icon'}
-                                variant={'ghost'}
-                                onClick={() => setModal(false)}
-                                className="absolute top-2 right-2 text-white/60 hover:text-white"
-                            >
-                                <X />
-                            </Button>
-                            <motion.div
-                                className="flex flex-col gap-2"
-                                initial="hidden"
-                                animate="visible"
-                                variants={{
-                                    hidden: {},
-                                    visible: {
-                                        transition: {
-                                            staggerChildren: 0.08,
-                                        },
-                                    },
-                                }}
-                            >
-                                <motion.h4
-                                    variants={{
-                                        hidden: { opacity: 0, y: 10 },
-                                        visible: { opacity: 1, y: 0 },
-                                    }}
-                                    className="text-md font-medium text-white"
-                                >
-                                    <span className="w-2 h-2 bg-primary rounded-full"></span>
-                                    Riverside Residences
-                                </motion.h4>
-                                <p className='text-sm text-gray-300'>
-                                    Premium waterfront living with stunning views of the river and skyline.
-                                    Features 45 luxury apartments with modern amenities.
-                                </p>
-                                <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-                                    <Button onClick={() => navigate('/town')}>
-                                        Start the virtual tour
-                                    </Button>
-                                </motion.div>
-                            </motion.div>
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#c9a465]" />
+                          <span>
+                            Drag to pan • Scroll to zoom • Select{" "}
+                            <strong className="text-white">RR</strong> pin to
+                            explore district
+                          </span>
                         </motion.div>
-                    )}
-                </AnimatePresence>
-            </>
-        </>
-    )
-}
+                      )}
+                    </AnimatePresence>
 
-export default ParentMap
+                    <TransformComponent
+                      wrapperStyle={{ width: "100%", height: "100%" }}
+                      contentStyle={{ width: "100%", height: "100%" }}
+                    >
+                      <div className="relative h-full w-full flex items-center justify-center">
+                        <div className="relative">
+                          <img
+                            src="/assets/city/1-TOP VIEW.webp"
+                            alt="Masterplan Aerial View"
+                            className="h-full w-full object-contain select-none"
+                            draggable={false}
+                            decoding="async"
+                          />
+
+                          {/* SVG Overlay - Preserving exact 1920x1080 coordinates */}
+                          <svg
+                            className="absolute inset-0 h-full w-full"
+                            viewBox="0 0 1920 1080"
+                            preserveAspectRatio="xMidYMid meet"
+                          >
+                            <g
+                              className="highlight-group cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setModal((prev) => !prev);
+                              }}
+                            >
+                              <SvgMarker x={1320} y={500} label="RR" />
+                              <polygon points="1170,500 1520,500 1520,1040 1170,1040" />
+                            </g>
+                          </svg>
+                        </div>
+                      </div>
+                    </TransformComponent>
+                  </>
+                );
+              }}
+            </TransformWrapper>
+        </motion.div>
+
+        {/* Luxury Property Preview Card */}
+        <AnimatePresence>
+          {modal && (
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.96 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="glass-luxury fixed right-4 bottom-4 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl p-5 will-change-transform"
+            >
+              <button
+                type="button"
+                onClick={() => setModal(false)}
+                className="absolute top-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
+                aria-label="Close details"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#c9a465]">
+                <MapPin className="h-3 w-3" />
+                <span>Featured District</span>
+              </div>
+
+              <h3 className="mt-1 font-display text-lg font-bold text-white">
+                Riverside Residences
+              </h3>
+
+              <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                Premium waterfront living with panoramic skyline vistas and
+                landscaped avenues. Explore 45 luxury residences across three
+                architectural street wings.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => navigate("/town")}
+                className="group mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#c9a465] to-[#e2c284] px-4 py-2.5 font-display text-xs font-semibold text-[#0a0e17] shadow-[0_8px_24px_rgba(201,164,101,0.3)] transition-all hover:brightness-105 cursor-pointer"
+              >
+                <span>Explore District Perspective</span>
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </>
+  );
+};
+
+export default ParentMap;

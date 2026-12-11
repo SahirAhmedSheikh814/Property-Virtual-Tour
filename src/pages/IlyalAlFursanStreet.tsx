@@ -1,268 +1,294 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "pannellum/build/pannellum.js";
 import "pannellum/build/pannellum.css";
-import { ilyalAlFursanScenes, type fursanSceneKey } from "@/data/ilyal-al-fursan";
-import { ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import {
+  ilyalAlFursanScenes,
+  type fursanSceneKey,
+} from "@/data/ilyal-al-fursan";
+import { panoramaCache } from "@/lib/panorama-cache";
+import { ambientSound } from "@/lib/ambient-audio";
+import TourHeader from "@/components/TourHeader";
+import SceneDock, { type DockSceneItem } from "@/components/SceneDock";
 import { useNavigate } from "react-router-dom";
+import type {
+  PannellumSceneConfig,
+  PannellumViewerInstance,
+} from "@/types/pannellum";
+
+const HOTSPOT_ARROW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`;
+
+const SCENE_LABELS: Record<fursanSceneKey, string> = {
+  exterior: "Residence Exterior",
+  gate: "Main Entrance Gate",
+  lounge: "Reception Lounge",
+  corridor: "Gallery Corridor",
+  "tv-lounge": "Family TV Lounge",
+  kitchen: "Contemporary Kitchen",
+};
 
 export default function FursanStreet() {
-    const navigate = useNavigate()
-    const viewerRef = useRef<HTMLDivElement>(null);
-    const pannellumViewer = useRef<any>(null);
-    const [webGLSupported, setWebGLSupported] = useState(true);
-    const [imageError, setImageError] = useState(false);
+  const navigate = useNavigate();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const pannellumViewer = useRef<PannellumViewerInstance | null>(null);
 
-    const [currentScene, setCurrentScene] =
-        useState<fursanSceneKey>("exterior");
+  const [webGLSupported, setWebGLSupported] = useState(true);
+  const [imageError, setImageError] = useState(false);
+  const [currentScene, setCurrentScene] = useState<fursanSceneKey>("exterior");
+  const [loadingScene, setLoadingScene] = useState<fursanSceneKey | null>(null);
+  const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
 
-    const scene = ilyalAlFursanScenes[currentScene];
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [ambientActive, setAmbientActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
-    // Check WebGL support
-    useEffect(() => {
-        try {
-            const canvas = document.createElement('canvas');
-            const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-            setWebGLSupported(!!gl);
-        } catch (e) {
-            setWebGLSupported(false);
-        }
-    }, []);
+  const currentSceneRef = useRef<fursanSceneKey>("exterior");
+  const autoRotateRef = useRef(autoRotate);
+  const navigateToSceneRef = useRef<(target: fursanSceneKey) => void>(() => {});
 
-    // Initialize viewer
-    useEffect(() => {
-        if (!viewerRef.current || !webGLSupported) return;
+  useEffect(() => {
+    currentSceneRef.current = currentScene;
+  }, [currentScene]);
 
-        // Destroy old viewer before creating new one
-        if (pannellumViewer.current) {
-            pannellumViewer.current.destroy();
-        }
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
 
-        // Preload image to ensure it exists
-        const img = new Image();
-        img.onload = () => {
-            if (!viewerRef.current) return;
+  useEffect(() => {
+    return () => ambientSound.stop();
+  }, []);
 
-            try {
-                setImageError(false);
-                pannellumViewer.current = window.pannellum.viewer(viewerRef.current, {
-                    type: "equirectangular",
-                    panorama: scene.image,
-                    autoLoad: true,
-                    autoRotate: -2,
-                    showControls: true,
-                    pitch: 10,
-                    yaw: 90,
-                    hfov: 110,
-                    compass: false,
-                    sceneFadeDuration: 800,
-                    mouseZoom: true,
-
-                    // Add hotspots inside the scene configuration
-                    hotspots: scene.hotspots.map((spot) => ({
-                        pitch: spot.pitch,
-                        yaw: spot.yaw,
-                        type: "custom",
-                        cssClass: "custom-hotspot",
-                        createTooltipFunc: (hotSpotDiv: any) => {
-                            hotSpotDiv.classList.add("hotspot-wrapper");
-                            hotSpotDiv.innerHTML = `
-                                <div class="hotspot-dot"></div>
-                                <div class="hotspot-label">${spot.text || ""}</div>
-                            `;
-                        },
-                        clickHandlerFunc: () => {
-                            setCurrentScene(spot.target as fursanSceneKey);
-                        },
-                    })),
-                });
-
-                // Alternative approach: Add hotspots after scene loads
-                const handleSceneLoad = () => {
-                    if (pannellumViewer.current) {
-                        scene.hotspots.forEach((spot) => {
-                            try {
-                                pannellumViewer.current.addHotSpot({
-                                    pitch: spot.pitch,
-                                    yaw: spot.yaw,
-                                    type: "custom",
-                                    cssClass: "custom-hotspot",
-                                    createTooltipFunc: (hotSpotDiv: any) => {
-                                        hotSpotDiv.classList.add("hotspot-wrapper");
-                                        hotSpotDiv.innerHTML = `
-                                            <div class="hotspot-dot"></div>
-                                            <div class="hotspot-label">${spot.text || ""}</div>
-                                        `;
-                                    },
-                                    clickHandlerFunc: () => {
-                                        setCurrentScene(spot.target as fursanSceneKey);
-                                    },
-                                });
-                            } catch (error) {
-                                console.error("Error adding hotspot:", error);
-                            }
-                        });
-                    }
-                };
-
-                // Try both methods - first via hotspots array, then try adding individually after load
-                pannellumViewer.current.on('load', handleSceneLoad);
-
-                // Cleanup function for this specific viewer instance
-                const currentViewer = pannellumViewer.current;
-                return () => {
-                    if (currentViewer) {
-                        currentViewer.off('load', handleSceneLoad);
-                    }
-                };
-            } catch (error) {
-                console.error("Error creating viewer:", error);
-                setImageError(true);
-            }
-        };
-
-        img.onerror = () => {
-            console.error("Failed to load image:", scene.image);
-            setImageError(true);
-        };
-
-        img.src = scene.image;
-
-        return () => {
-            if (pannellumViewer.current) {
-                pannellumViewer.current.destroy();
-                pannellumViewer.current = null;
-            }
-        };
-    }, [currentScene, webGLSupported]);
-
-    if (!webGLSupported) {
-        return (
-            <div className="relative h-screen w-full overflow-hidden bg-black flex items-center justify-center">
-                <div className="text-white text-center p-8 max-w-2xl">
-                    <h2 className="text-3xl mb-4 font-bold">WebGL Not Supported</h2>
-                    <p className="text-lg mb-6">Your browser doesn't support WebGL which is required for the panorama viewer.</p>
-                    <div className="bg-white/10 p-6 rounded-lg">
-                        <h3 className="text-xl mb-3">Please try:</h3>
-                        <ul className="list-disc text-left space-y-2 pl-6">
-                            <li>Updating your browser to the latest version</li>
-                            <li>Enabling hardware acceleration in your browser settings</li>
-                            <li>Using a modern browser like Chrome, Firefox, or Edge</li>
-                            <li>Checking if your graphics drivers are up to date</li>
-                        </ul>
-                    </div>
-                </div>
-            </div>
-        );
+  useEffect(() => {
+    try {
+      const canvas = document.createElement("canvas");
+      const gl =
+        canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+      setWebGLSupported(!!gl);
+    } catch {
+      setWebGLSupported(false);
     }
+  }, []);
 
-    if (imageError) {
-        return (
-            <div className="relative h-screen w-full overflow-hidden bg-black flex items-center justify-center">
-                <div className="text-white text-center p-8">
-                    <h2 className="text-3xl mb-4 font-bold">Failed to Load Panorama</h2>
-                    <p className="text-lg mb-4">The panorama image could not be loaded.</p>
-                    <button
-                        onClick={() => {
-                            setImageError(false);
-                            setCurrentScene(currentScene); // Retry loading
-                        }}
-                        className="px-6 py-3 bg-primary text-white rounded-lg hover:bg-primary/80 transition-colors"
-                    >
-                        Retry
-                    </button>
-                </div>
-            </div>
-        );
-    }
+  const syncCachedSet = useCallback(() => {
+    const next = new Set<string>();
+    (Object.keys(ilyalAlFursanScenes) as fursanSceneKey[]).forEach((k) => {
+      if (panoramaCache.has(ilyalAlFursanScenes[k].image)) {
+        next.add(ilyalAlFursanScenes[k].image);
+      }
+    });
+    setCachedUrls(next);
+  }, []);
 
+  useEffect(() => {
+    return panoramaCache.subscribe(syncCachedSet);
+  }, [syncCachedSet]);
+
+  const buildSceneConfig = useCallback(
+    (sceneKey: fursanSceneKey): PannellumSceneConfig => {
+    const scene = ilyalAlFursanScenes[sceneKey];
+    return {
+      type: "equirectangular",
+      panorama: panoramaCache.resolveUrl(scene.image),
+      pitch: 10,
+      yaw: 90,
+      hfov: 108,
+      hotSpots: scene.hotspots.map((spot) => ({
+        pitch: spot.pitch,
+        yaw: spot.yaw,
+        type: "custom",
+        cssClass: "luxury-hotspot",
+        createTooltipFunc: (hotSpotDiv: HTMLElement) => {
+          hotSpotDiv.innerHTML = `
+            <span class="luxury-hotspot-ring"></span>
+            <span class="luxury-hotspot-core">${HOTSPOT_ARROW_SVG}</span>
+            <span class="luxury-hotspot-tooltip">
+              <span class="luxury-hotspot-tooltip-dot"></span>
+              <span>${spot.text || ""}</span>
+            </span>
+          `;
+        },
+        clickHandlerFunc: () => {
+          navigateToSceneRef.current(spot.target as fursanSceneKey);
+        },
+      })),
+    };
+  }, []);
+
+  const navigateToScene = useCallback(
+    async (targetKey: fursanSceneKey) => {
+      const viewer = pannellumViewer.current;
+      if (!viewer || targetKey === currentSceneRef.current) return;
+      const targetScene = ilyalAlFursanScenes[targetKey];
+      try {
+        if (!panoramaCache.has(targetScene.image)) {
+          setLoadingScene(targetKey);
+          await panoramaCache.preload(targetScene.image, { priority: "high" });
+        }
+        viewer.addScene?.(targetKey, buildSceneConfig(targetKey));
+        viewer.loadScene(targetKey, 10, 90, 108);
+      } catch {
+        setImageError(true);
+      } finally {
+        setLoadingScene(null);
+      }
+    },
+    [buildSceneConfig]
+  );
+
+  useEffect(() => {
+    navigateToSceneRef.current = navigateToScene;
+  }, [navigateToScene]);
+
+  useEffect(() => {
+    if (!viewerRef.current || !webGLSupported) return;
+    let disposed = false;
+
+    const boot = async () => {
+      try {
+        await panoramaCache.preload(ilyalAlFursanScenes.exterior.image, {
+          priority: "high",
+        });
+        if (disposed || !viewerRef.current) return;
+
+        const scenes = (
+          Object.keys(ilyalAlFursanScenes) as fursanSceneKey[]
+        ).reduce<Record<string, PannellumSceneConfig>>((acc, key) => {
+          acc[key] = buildSceneConfig(key);
+          return acc;
+        }, {});
+
+        const viewer = window.pannellum.viewer(viewerRef.current, {
+          default: {
+            firstScene: "exterior",
+            autoLoad: true,
+            autoRotate: autoRotateRef.current ? -1.5 : 0,
+            showControls: false,
+            compass: false,
+            sceneFadeDuration: 450,
+            mouseZoom: true,
+          },
+          scenes,
+        });
+
+        pannellumViewer.current = viewer;
+
+        viewer.on("load", () => {
+          if (!disposed) {
+            panoramaCache.prefetchAdjacent(
+              currentSceneRef.current,
+              ilyalAlFursanScenes,
+              syncCachedSet
+            );
+          }
+        });
+        viewer.on("scenechange", (rawNext: string) => {
+          if (disposed) return;
+          const next = rawNext as fursanSceneKey;
+          currentSceneRef.current = next;
+          setCurrentScene(next);
+          panoramaCache.prefetchAdjacent(next, ilyalAlFursanScenes, syncCachedSet);
+        });
+        viewer.on("error", () => {
+          if (!disposed) setImageError(true);
+        });
+      } catch {
+        if (!disposed) setImageError(true);
+      }
+    };
+
+    void boot();
+
+    return () => {
+      disposed = true;
+      try {
+        pannellumViewer.current?.destroy();
+      } catch {
+        // Ignore
+      }
+      pannellumViewer.current = null;
+    };
+  }, [webGLSupported, buildSceneConfig, syncCachedSet]);
+
+  const dockItems: DockSceneItem<fursanSceneKey>[] = useMemo(
+    () =>
+      (Object.keys(ilyalAlFursanScenes) as fursanSceneKey[]).map((key) => ({
+        key,
+        scene: ilyalAlFursanScenes[key],
+        label: SCENE_LABELS[key],
+        shortLabel: key.replace("-", " "),
+        category: key === "exterior" || key === "gate" ? "Exterior" : "Living",
+      })),
+    []
+  );
+
+  if (!webGLSupported || imageError) {
     return (
-        <div className="relative h-screen w-full overflow-hidden bg-black">
-            {/* 🔹 VR Viewer - Add key to force re-render on scene change */}
-            <div key={currentScene} ref={viewerRef} className="w-full h-full" />
-
-            {/* 🔹 Thumbnails */}
-            <div className="absolute bottom-4 w-full flex justify-center gap-3 bg-black/40 backdrop-blur-md p-3 rounded-xl">
-                {Object.keys(ilyalAlFursanScenes).map((key) => {
-                    const sceneKey = key as fursanSceneKey;
-
-                    return (
-                        // <ReusableTooltip key={sceneKey} msg={sceneKey.toUpperCase()}>
-                        <img
-                            src={ilyalAlFursanScenes[sceneKey].image}
-                            onClick={() => setCurrentScene(sceneKey)}
-                            className={`w-20 h-14 object-cover rounded-md cursor-pointer transition-all duration-300 
-                                    ${sceneKey === currentScene
-                                    ? "ring-4 ring-primary scale-105"
-                                    : "ring-2 ring-white hover:scale-105"
-                                }`}
-                            alt={sceneKey}
-                            onError={(e) => {
-                                // Fallback for thumbnail images
-                                e.currentTarget.src = '/fallback-image.jpg';
-                            }}
-                        />
-                        //</ReusableTooltip>
-                    );
-                })}
-            </div>
-
-            {/* Scene indicator */}
-            <div className="absolute top-4 right-4 flex items-center gap-2">
-                <span className="bg-black/40 backdrop-blur-md px-4 py-2 rounded-lg text-white ">Current Scene: {currentScene.toUpperCase()}</span>
-
-                <Button onClick={() => navigate('/iyal-al-fursan')} className="bg-black/40 backdrop-blur-md px-4 py-2 rounded-lg text-white ">Back <ChevronRight /></Button>
-            </div>
-
-            {/* 🔹 Hotspot Styles */}
-            <style>
-                {`
-                    .hotspot-wrapper {
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        cursor: pointer;
-                        transform: translate(-50%, -50%);
-                        pointer-events: auto;
-                        z-index: 10;
-                    }
-
-                    .hotspot-dot {
-                        width: 28px;
-                        height: 28px;
-                        background: var(--primary);
-                        border-radius: 50%;
-                        border: 3px solid white;
-                        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-                        animation: pulse 2s infinite;
-                        transition: transform 0.2s;
-                    }
-
-                    .hotspot-dot:hover {
-                        transform: scale(1.2);
-                    }
-
-                    .hotspot-label {
-                        margin-top: 6px;
-                        padding: 4px 8px;
-                        background: rgba(0,0,0,0.8);
-                        color: white;
-                        font-size: 12px;
-                        border-radius: 6px;
-                        white-space: nowrap;
-                        backdrop-filter: blur(4px);
-                        border: 1px solid rgba(255,255,255,0.2);
-                        pointer-events: none;
-                    }
-
-                 @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(255, 115, 0, 0.7); } /* Replace with your actual primary RGB values */
-    70% { box-shadow: 0 0 0 15px rgba(255, 115, 0, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(255, 115, 0, 0); }
-}
-
-                `}
-            </style>
+      <div className="flex h-screen w-full items-center justify-center bg-[#0a0e17] p-6">
+        <div className="glass-luxury max-w-md rounded-2xl p-7 text-center">
+          <h2 className="font-display text-xl font-bold text-white">
+            {!webGLSupported ? "WebGL Required" : "Panorama Assets Unavailable"}
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">
+            {!webGLSupported
+              ? "Please enable WebGL in your browser to view this 360° tour."
+              : "The panorama assets for this residence could not be loaded."}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="mt-5 rounded-full bg-[#c9a465] px-6 py-2.5 font-display text-xs font-semibold text-[#0a0e17] cursor-pointer"
+          >
+            Return to Masterplan
+          </button>
         </div>
+      </div>
     );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative h-screen w-full overflow-hidden bg-[#0a0e17]"
+    >
+      <div ref={viewerRef} className="h-full w-full" />
+
+      <TourHeader
+        sceneTitle={SCENE_LABELS[currentScene]}
+        sceneCategory="Ilyal Al Fursan"
+        isTransitioning={Boolean(loadingScene)}
+        transitionLabel={loadingScene ? SCENE_LABELS[loadingScene] : undefined}
+        autoRotate={autoRotate}
+        onToggleAutoRotate={() => {
+          const next = !autoRotate;
+          setAutoRotate(next);
+          if (next) pannellumViewer.current?.startAutoRotate?.(-1.5);
+          else pannellumViewer.current?.stopAutoRotate?.();
+        }}
+        ambientActive={ambientActive}
+        onToggleAmbient={() => setAmbientActive(ambientSound.toggle())}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={async () => {
+          if (!containerRef.current) return;
+          if (!document.fullscreenElement) {
+            await containerRef.current.requestFullscreen().catch(() => {});
+            setIsFullscreen(true);
+          } else {
+            await document.exitFullscreen().catch(() => {});
+            setIsFullscreen(false);
+          }
+        }}
+        drawerOpen={false}
+        onToggleDrawer={() => navigate("/street/3d/1")}
+        backTo="/"
+      />
+
+      <SceneDock
+        items={dockItems}
+        currentScene={currentScene}
+        loadingScene={loadingScene}
+        cachedUrls={cachedUrls}
+        onSelectScene={(key) => void navigateToScene(key)}
+      />
+    </div>
+  );
 }

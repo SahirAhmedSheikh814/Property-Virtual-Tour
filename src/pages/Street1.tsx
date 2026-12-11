@@ -1,29 +1,91 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "pannellum/build/pannellum.js";
 import "pannellum/build/pannellum.css";
-import { type StreetSceneKey1 } from "@/data/streets-data";
 import { useParams } from "react-router-dom";
-import { streetScenes1 } from "@/data/streets-data";
-import Header from "@/components/header";
+import {
+  streetSceneMeta,
+  streetScenes1,
+  type StreetSceneKey1,
+} from "@/data/streets-data";
+import { panoramaCache } from "@/lib/panorama-cache";
+import { ambientSound } from "@/lib/ambient-audio";
+import TourHeader from "@/components/TourHeader";
+import SceneDock, { type DockSceneItem } from "@/components/SceneDock";
+import PropertyDrawer from "@/components/PropertyDrawer";
+import { AnimatePresence, motion } from "framer-motion";
+import { PEN_TECH_LOGO_URL } from "@/components/BrandLogo";
+import type {
+  PannellumSceneConfig,
+  PannellumViewerInstance,
+} from "@/types/pannellum";
+
+const HOTSPOT_ARROW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`;
+
+function getInitialScene(index?: string): StreetSceneKey1 {
+  if (index === "2") return "street 2";
+  if (index === "3") return "street 3";
+  return "street 1";
+}
 
 export default function Street1() {
   const { index } = useParams();
+  const initialScene = useMemo(() => getInitialScene(index), [index]);
+
+  const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
-  const pannellumViewer = useRef<any>(null);
+  const pannellumViewer = useRef<PannellumViewerInstance | null>(null);
+
   const [webGLSupported, setWebGLSupported] = useState(true);
+  const [viewerReady, setViewerReady] = useState(false);
   const [imageError, setImageError] = useState(false);
-  const [currentScene, setCurrentScene] = useState<StreetSceneKey1>(
-    index
-      ? index == "1"
-        ? `street 1`
-        : index == "2"
-        ? `street 2`
-        : index == "3"
-        ? `street 3`
-        : `street 1`
-      : "street 1"
-  );
-  const [preloadErrors, setPreloadErrors] = useState<Record<string, boolean>>({});
+  const [currentScene, setCurrentScene] = useState<StreetSceneKey1>(initialScene);
+  const [loadingScene, setLoadingScene] = useState<StreetSceneKey1 | null>(null);
+  const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
+
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [gyroSupported, setGyroSupported] = useState(false);
+  const [gyroActive, setGyroActive] = useState(false);
+  const [ambientActive, setAmbientActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const currentSceneRef = useRef<StreetSceneKey1>(initialScene);
+  const autoRotateRef = useRef(autoRotate);
+  const isTransitioningRef = useRef(false);
+  const navigateToSceneRef = useRef<
+    (target: StreetSceneKey1, originSpot?: { pitch: number; yaw: number }) => void
+  >(() => {});
+
+  useEffect(() => {
+    currentSceneRef.current = currentScene;
+  }, [currentScene]);
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
+
+  // Sync cached URL set for subtle dock readiness dots
+  const syncCachedSet = useCallback(() => {
+    const next = new Set<string>();
+    (Object.keys(streetScenes1) as StreetSceneKey1[]).forEach((key) => {
+      if (panoramaCache.has(streetScenes1[key].image)) {
+        next.add(streetScenes1[key].image);
+      }
+    });
+    setCachedUrls(next);
+  }, []);
+
+  useEffect(() => {
+    syncCachedSet();
+    return panoramaCache.subscribe(syncCachedSet);
+  }, [syncCachedSet]);
+
+  // Stop ambient audio when leaving the tour route
+  useEffect(() => {
+    return () => {
+      ambientSound.stop();
+    };
+  }, []);
 
   // Check WebGL support
   useEffect(() => {
@@ -32,264 +94,384 @@ export default function Street1() {
       const gl =
         canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
       setWebGLSupported(!!gl);
-    } catch (e) {
+    } catch {
       setWebGLSupported(false);
     }
   }, []);
 
-  // Preload all images on mount to cache them in browser
+  // Track browser fullscreen state
   useEffect(() => {
-    const scenes = Object.values(streetScenes1);
-    const errors: Record<string, boolean> = {};
-    let loadedCount = 0;
-
-    scenes.forEach((scene) => {
-      const img = new Image();
-      img.onload = () => {
-        loadedCount++;
-        if (loadedCount === scenes.length && Object.keys(errors).length > 0) {
-          setPreloadErrors(errors);
-        }
-      };
-      img.onerror = () => {
-        errors[scene.image] = true;
-        loadedCount++;
-        if (loadedCount === scenes.length) {
-          setPreloadErrors(errors);
-        }
-      };
-      img.src = scene.image;
-    });
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      window.setTimeout(() => {
+        pannellumViewer.current?.resize?.();
+      }, 120);
+    };
+    document.addEventListener("fullscreenchange", handleFsChange);
+    return () => document.removeEventListener("fullscreenchange", handleFsChange);
   }, []);
 
-  // Initialize viewer once with multi-scene configuration
+  // Helper to build a single Pannellum scene config using cached blob URL if available
+  const buildSceneConfig = useCallback(
+    (sceneKey: StreetSceneKey1): PannellumSceneConfig => {
+    const scene = streetScenes1[sceneKey];
+    return {
+      type: "equirectangular",
+      panorama: panoramaCache.resolveUrl(scene.image),
+      pitch: 8,
+      yaw: 90,
+      hfov: 108,
+      minHfov: 55,
+      maxHfov: 120,
+      hotSpots: scene.hotspots.map((spot) => ({
+        pitch: spot.pitch,
+        yaw: spot.yaw,
+        type: "custom",
+        cssClass: "luxury-hotspot",
+        createTooltipFunc: (hotSpotDiv: HTMLElement) => {
+          hotSpotDiv.setAttribute("role", "button");
+          hotSpotDiv.setAttribute("tabindex", "0");
+          hotSpotDiv.setAttribute("aria-label", `Go to ${spot.text}`);
+          hotSpotDiv.innerHTML = `
+            <span class="luxury-hotspot-ring"></span>
+            <span class="luxury-hotspot-core">${HOTSPOT_ARROW_SVG}</span>
+            <span class="luxury-hotspot-tooltip">
+              <span class="luxury-hotspot-tooltip-dot"></span>
+              <span>${spot.text || ""}</span>
+            </span>
+          `;
+        },
+        clickHandlerFunc: () => {
+          navigateToSceneRef.current(spot.target as StreetSceneKey1, {
+            pitch: spot.pitch,
+            yaw: spot.yaw,
+          });
+        },
+      })),
+    };
+  }, []);
+
+  // Non-blocking smooth transition with async decode & LRU cache
+  const navigateToScene = useCallback(
+    async (
+      targetKey: StreetSceneKey1,
+      originSpot?: { pitch: number; yaw: number }
+    ) => {
+      const viewer = pannellumViewer.current;
+      if (!viewer || targetKey === currentSceneRef.current) return;
+      if (isTransitioningRef.current) return;
+
+      isTransitioningRef.current = true;
+      const targetScene = streetScenes1[targetKey];
+
+      try {
+        // Keep current scene interactive while loading uncached scene
+        if (!panoramaCache.has(targetScene.image)) {
+          setLoadingScene(targetKey);
+          await panoramaCache.preload(targetScene.image, { priority: "high" });
+        }
+
+        // Subtle forward-motion camera glide toward doorway before crossfade
+        if (originSpot && typeof viewer.lookAt === "function") {
+          const currentHfov =
+            typeof viewer.getHfov === "function" ? viewer.getHfov() : 108;
+          viewer.lookAt(
+            originSpot.pitch,
+            originSpot.yaw,
+            Math.max(68, currentHfov - 16),
+            200
+          );
+          await new Promise((r) => window.setTimeout(r, 170));
+        }
+
+        // Inject cached blob: URL right before loading so Pannellum reads from RAM (<5ms)
+        if (typeof viewer.addScene === "function") {
+          viewer.addScene(targetKey, buildSceneConfig(targetKey));
+        }
+
+        viewer.loadScene(targetKey, 8, 90, 108);
+      } catch (err) {
+        console.error("Failed to transition to scene:", targetKey, err);
+        setImageError(true);
+      } finally {
+        setLoadingScene(null);
+        isTransitioningRef.current = false;
+      }
+    },
+    [buildSceneConfig]
+  );
+
+  useEffect(() => {
+    navigateToSceneRef.current = navigateToScene;
+  }, [navigateToScene]);
+
+  // Initialize persistent Pannellum viewer once after initial panorama decodes
   useEffect(() => {
     if (!viewerRef.current || !webGLSupported) return;
 
-    // Prepare multi-scene config
-    const config = {
-      default: {
-        firstScene: currentScene,
-        autoLoad: true,
-        autoRotate: -2,
-        showControls: true,
-        compass: false,
-        sceneFadeDuration: 800,
-        mouseZoom: true,
-        showFullscreenCtrl: true,
-        showVRCtrl: true, // ⚡ this enables the VR headset button
-        keyboardZoom: false,
-      },
-      scenes: Object.entries(streetScenes1).reduce((acc, [key, scene]) => {
-        acc[key] = {
-          type: "equirectangular",
-          panorama: scene.image,
-          pitch: 10,
-          yaw: 90,
-          hfov: 110,
-          hotSpots: scene.hotspots.map((spot) => ({
-            pitch: spot.pitch,
-            yaw: spot.yaw,
-            type: "custom",
-            cssClass: "custom-hotspot",
-            createTooltipFunc: (hotSpotDiv: any) => {
-              hotSpotDiv.classList.add("hotspot-wrapper");
-              hotSpotDiv.innerHTML = `
-                <div class="hotspot-dot"></div>
-                <div class="hotspot-label">${spot.text || ""}</div>
-              `;
-            },
-            clickHandlerFunc: () => {
-              if (pannellumViewer.current) {
-                pannellumViewer.current.loadScene(spot.target);
-              }
-            },
-          })),
+    let disposed = false;
+
+    const bootViewer = async () => {
+      try {
+        const firstImage = streetScenes1[initialScene].image;
+        await panoramaCache.preload(firstImage, { priority: "high" });
+        if (disposed || !viewerRef.current) return;
+
+        const scenesConfig = (
+          Object.keys(streetScenes1) as StreetSceneKey1[]
+        ).reduce<Record<string, PannellumSceneConfig>>((acc, key) => {
+          acc[key] = buildSceneConfig(key);
+          return acc;
+        }, {});
+
+        const viewer = window.pannellum.viewer(viewerRef.current, {
+          default: {
+            firstScene: initialScene,
+            autoLoad: true,
+            autoRotate: autoRotateRef.current ? -1.5 : 0,
+            showControls: false,
+            compass: false,
+            sceneFadeDuration: 450,
+            mouseZoom: true,
+            showFullscreenCtrl: false,
+            showVRCtrl: false,
+            keyboardZoom: false,
+          },
+          scenes: scenesConfig,
+        });
+
+        pannellumViewer.current = viewer;
+
+        if (typeof viewer.isOrientationSupported === "function") {
+          setGyroSupported(Boolean(viewer.isOrientationSupported()));
+        }
+
+        const handleLoad = () => {
+          if (disposed) return;
+          setViewerReady(true);
+          if (!autoRotateRef.current && typeof viewer.stopAutoRotate === "function") {
+            viewer.stopAutoRotate();
+          }
+          // Smart adjacent prefetching from active scene
+          panoramaCache.prefetchAdjacent(
+            currentSceneRef.current,
+            streetScenes1,
+            syncCachedSet
+          );
         };
-        return acc;
-      }, {} as Record<string, any>),
+
+        const handleSceneChange = (rawScene: string) => {
+          if (disposed) return;
+          const newScene = rawScene as StreetSceneKey1;
+          currentSceneRef.current = newScene;
+          setCurrentScene(newScene);
+          panoramaCache.prefetchAdjacent(newScene, streetScenes1, syncCachedSet);
+        };
+
+        const handleError = (err: string) => {
+          console.error("Pannellum error:", err);
+          if (!disposed) setImageError(true);
+        };
+
+        viewer.on("load", handleLoad);
+        viewer.on("scenechange", handleSceneChange);
+        viewer.on("error", handleError);
+      } catch (err) {
+        console.error("Viewer initialization failed:", err);
+        if (!disposed) setImageError(true);
+      }
     };
 
-    try {
-      pannellumViewer.current = window.pannellum.viewer(
-        viewerRef.current,
-        config
-      );
+    void bootViewer();
 
-      // Listen for scene changes to update state
-      const handleSceneChange = (newScene: StreetSceneKey1) => {
-        setCurrentScene(newScene);
-      };
-
-      pannellumViewer.current.on("scenechange", handleSceneChange);
-
-      // Error handling
-      pannellumViewer.current.on("error", (err: string) => {
-        console.error("Pannellum error:", err);
-        setImageError(true);
-      });
-
-      // Cleanup
-      const currentViewer = pannellumViewer.current;
-      return () => {
-        if (currentViewer) {
-          currentViewer.off("scenechange", handleSceneChange);
-          currentViewer.destroy();
+    return () => {
+      disposed = true;
+      if (pannellumViewer.current) {
+        try {
+          pannellumViewer.current.destroy();
+        } catch {
+          // Ignore destroy cleanup errors
         }
-      };
-    } catch (error) {
-      console.error("Error creating viewer:", error);
-      setImageError(true);
-    }
-  }, [webGLSupported]); // Only re-init if WebGL support changes (which it won't)
+        pannellumViewer.current = null;
+      }
+    };
+  }, [webGLSupported, initialScene, buildSceneConfig, syncCachedSet]);
 
-  // Handle scene switching via thumbnails (since viewer is now multi-scene)
-  const handleThumbnailClick = (sceneKey: StreetSceneKey1) => {
-    if (pannellumViewer.current) {
-      pannellumViewer.current.loadScene(sceneKey);
+  // Quick action handlers
+  const handleToggleAutoRotate = () => {
+    const viewer = pannellumViewer.current;
+    const next = !autoRotate;
+    setAutoRotate(next);
+    if (viewer) {
+      if (next) {
+        viewer.startAutoRotate?.(-1.5);
+      } else {
+        viewer.stopAutoRotate?.();
+      }
     }
   };
 
+  const handleToggleGyro = () => {
+    const viewer = pannellumViewer.current;
+    if (!viewer) return;
+    if (gyroActive) {
+      viewer.stopOrientation?.();
+      setGyroActive(false);
+    } else {
+      viewer.startOrientation?.();
+      setGyroActive(true);
+    }
+  };
+
+  const handleToggleAmbient = () => {
+    const active = ambientSound.toggle();
+    setAmbientActive(active);
+  };
+
+  const handleToggleFullscreen = async () => {
+    const el = containerRef.current;
+    if (!el) return;
+    try {
+      if (!document.fullscreenElement) {
+        await el.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      pannellumViewer.current?.toggleFullscreen?.();
+    }
+  };
+
+  const dockItems: DockSceneItem<StreetSceneKey1>[] = useMemo(
+    () =>
+      (Object.keys(streetScenes1) as StreetSceneKey1[]).map((key) => ({
+        key,
+        scene: streetScenes1[key],
+        label: streetSceneMeta[key].label,
+        shortLabel: streetSceneMeta[key].shortLabel,
+        category: streetSceneMeta[key].category,
+      })),
+    []
+  );
+
   if (!webGLSupported) {
     return (
-      <div className="relative h-screen w-full overflow-hidden bg-black flex items-center justify-center">
-        <div className="text-white text-center p-8 max-w-2xl">
-          <h2 className="text-3xl mb-4 font-bold">WebGL Not Supported</h2>
-          <p className="text-lg mb-6">
-            Your browser doesn't support WebGL which is required for the
-            panorama viewer.
+      <div className="flex h-screen w-full items-center justify-center bg-[#0a0e17] p-6">
+        <div className="glass-luxury max-w-md rounded-2xl p-7 text-center">
+          <h2 className="font-display text-2xl font-bold text-white">
+            WebGL Required
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">
+            Enable hardware acceleration or use a modern WebGL-capable browser
+            to explore the Pen Technologies 360° Virtual Tour.
           </p>
-          <div className="bg-white/10 p-6 rounded-lg">
-            <h3 className="text-xl mb-3">Please try:</h3>
-            <ul className="list-disc text-left space-y-2 pl-6">
-              <li>Updating your browser to the latest version</li>
-              <li>Enabling hardware acceleration in your browser settings</li>
-              <li>Using a modern browser like Chrome, Firefox, or Edge</li>
-              <li>Checking if your graphics drivers are up to date</li>
-            </ul>
-          </div>
         </div>
       </div>
     );
   }
 
-  if (imageError || Object.keys(preloadErrors).length > 0) {
+  if (imageError) {
     return (
-      <div className="relative h-screen w-full overflow-hidden bg-black flex items-center justify-center">
-        <div className="text-white text-center p-8">
-          <h2 className="text-3xl mb-4 font-bold">Failed to Load Panorama</h2>
-          <p className="text-lg mb-4">
-            {imageError
-              ? "The panorama image could not be loaded."
-              : "Some images failed to preload."}
+      <div className="flex h-screen w-full items-center justify-center bg-[#0a0e17] p-6">
+        <div className="glass-luxury max-w-md rounded-2xl p-7 text-center">
+          <h2 className="font-display text-xl font-bold text-white">
+            Unable to Load Panorama
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">
+            Please verify your connection and retry loading this 360° space.
           </p>
           <button
-            onClick={() => {
-              setImageError(false);
-              setPreloadErrors({});
-              // Force re-init by changing a key or reloading
-              window.location.reload();
-            }}
-            className="px-6 py-3 bg-primary text-white rounded-lg hover:bg-primary/80 transition-colors"
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 rounded-full bg-[#c9a465] px-6 py-2.5 font-display text-xs font-semibold text-[#0a0e17] cursor-pointer"
           >
-            Retry
+            Retry Tour
           </button>
         </div>
       </div>
     );
   }
 
+  const activeMeta = streetSceneMeta[currentScene];
+  const loadingMeta = loadingScene ? streetSceneMeta[loadingScene] : null;
+
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-black">
-      <Header />
-      {/* VR Viewer */}
-      <div ref={viewerRef} className="w-full h-full" />
-      {/* Thumbnails - Assume you add a 'thumbnail' field to streetScenes1 data for smaller images (e.g., 200x100 resized versions).
-          If not, generate them server-side or use a thumbnail service. For now, using full image with loading="lazy" as fallback, but recommend thumbnails. */}
-      <div className="absolute bottom-2 w-full flex md:justify-center gap-3 bg-black/40 backdrop-blur-md p-3 rounded-xl overflow-x-auto ">
-        {Object.keys(streetScenes1).map((key) => {
-          const sceneKey = key as StreetSceneKey1;
-          return (
-            <img
-              key={sceneKey}
-              src={
-                streetScenes1[sceneKey].thumbnail || // Add this field to data
-                streetScenes1[sceneKey].image
-              }
-              onClick={() => handleThumbnailClick(sceneKey)}
-              className={`w-20 h-14 object-cover rounded-md cursor-pointer transition-all duration-300
-                ${
-                  sceneKey === currentScene
-                    ? "ring-4 ring-primary scale-105"
-                    : "ring-2 ring-white hover:scale-105"
-                }`}
-              alt={sceneKey}
-              loading="lazy" // Lazy load thumbnails
-              onError={(e) => {
-                e.currentTarget.src = "/fallback-image.jpg";
-              }}
-            />
-          );
-        })}
-      </div>
-      {/* Scene indicator */}
-      <div className="absolute top-2 left-1/2 transform -translate-x-1/2 z-20 bg-black/40 backdrop-blur-md px-4 py-2 rounded-full text-white text-sm">
-        Current Scene: {currentScene.toUpperCase()}
-      </div>
-      {/* Hotspot Styles */}
-      <style>
-        {`
-          .hotspot-wrapper {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            cursor: pointer;
-            transform: translate(-50%, -50%);
-            pointer-events: auto;
-            z-index: 10;
-          }
-          .hotspot-dot {
-            width: 28px;
-            height: 28px;
-            background: var(--primary);
-            border-radius: 50%;
-            border: 3px solid white;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-            animation: pulse 2s infinite;
-            transition: transform 0.2s;
-          }
-          .hotspot-dot:hover {
-            transform: scale(1.2);
-          }
-          .hotspot-label {
-            margin-top: 6px;
-            padding: 4px 8px;
-            background: rgba(0,0,0,0.8);
-            color: white;
-            font-size: 12px;
-            border-radius: 6px;
-            white-space: nowrap;
-            backdrop-filter: blur(4px);
-            border: 1px solid rgba(255,255,255,0.2);
-            pointer-events: none;
-          }
-          @keyframes pulse {
-            0% { box-shadow: 0 0 0 0 rgba(255, 115, 0, 0.7); } /* Replace with your actual primary RGB values */
-            70% { box-shadow: 0 0 0 15px rgba(255, 115, 0, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(255, 115, 0, 0); }
-          }
-          /* Move pannellum default controls */
-          .pnlm-controls-container {
-            top: 45px !important;
-          }
-          /* Optional: make them slightly glassy */
-          .pnlm-controls-container button {
-            background: rgba(0,0,0,0.6) !important;
-            backdrop-filter: blur(6px);
-            border-radius: 8px !important;
-          }
-        `}
-      </style>
+    <div
+      ref={containerRef}
+      className="relative h-screen w-full overflow-hidden bg-[#0a0e17]"
+    >
+      {/* 360° WebGL Canvas */}
+      <div ref={viewerRef} className="h-full w-full" />
+
+      {/* Initial Luxury Scene Reveal Overlay (dissolves once WebGL first frame is ready) */}
+      <AnimatePresence>
+        {!viewerReady && (
+          <motion.div
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.45, ease: "easeOut" }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0a0e17]"
+          >
+            <div className="relative h-20 w-20 overflow-hidden rounded-full bg-white ring-2 ring-[#c9a465]/60 shadow-[0_0_40px_rgba(201,164,101,0.3)]">
+              <img
+                src={PEN_TECH_LOGO_URL}
+                alt="Pen Technologies"
+                className="h-full w-full object-cover scale-[1.03]"
+              />
+            </div>
+            <p className="mt-4 font-display text-sm font-semibold tracking-wide text-white">
+              Entering {activeMeta.label}…
+            </p>
+            <div className="mt-3 h-1 w-44 overflow-hidden rounded-full bg-white/10">
+              <motion.div
+                className="h-full w-1/2 rounded-full bg-[#c9a465]"
+                animate={{ x: ["-100%", "200%"] }}
+                transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Top Header Pill */}
+      <TourHeader
+        sceneTitle={activeMeta.label}
+        sceneCategory={activeMeta.category}
+        isTransitioning={Boolean(loadingScene)}
+        transitionLabel={loadingMeta?.label}
+        autoRotate={autoRotate}
+        onToggleAutoRotate={handleToggleAutoRotate}
+        gyroSupported={gyroSupported}
+        gyroActive={gyroActive}
+        onToggleGyro={handleToggleGyro}
+        ambientActive={ambientActive}
+        onToggleAmbient={handleToggleAmbient}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
+        backTo="/town"
+      />
+
+      {/* Bottom Floating Scene Dock */}
+      <SceneDock
+        items={dockItems}
+        currentScene={currentScene}
+        loadingScene={loadingScene}
+        cachedUrls={cachedUrls}
+        onSelectScene={(key) => void navigateToScene(key)}
+      />
+
+      {/* Collapsible Side Drawer (Property Details & Interactive Floorplan) */}
+      <PropertyDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        propertyIndex={index || "1"}
+        currentScene={currentScene}
+        onSelectScene={(key) => {
+          void navigateToScene(key);
+        }}
+      />
     </div>
   );
 }

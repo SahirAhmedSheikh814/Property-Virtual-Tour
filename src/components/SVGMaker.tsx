@@ -1,54 +1,54 @@
-import { motion } from "framer-motion"
+import { motion } from "framer-motion";
 
 const SvgMarker = ({
-    x,
-    y,
-    label,
+  x,
+  y,
+  label,
 }: {
-    x: number
-    y: number
-    label: string
+  x: number;
+  y: number;
+  label: string;
 }) => {
-    return (
-        <foreignObject
-            x={x - 60}
-            y={y - 60}
-            width={150}
-            height={200}
-            style={{ overflow: "visible" }}
-        >
-            <motion.div
-                className="relative flex items-center justify-center"
-                animate={{ y: [0, -8, 0] }}
-                transition={{
-                    duration: 2.5,
-                    repeat: Infinity,
-                    ease: "easeInOut",
-                }}
-            >
-                {/* Pulsing Glow Ring */}
-                <motion.div
-                    className="absolute size-20 rounded-full border-2 border-white/70"
-                    animate={{ scale: [1, 1.4, 1], opacity: [0.6, 0, 0.6] }}
-                    transition={{
-                        duration: 2,
-                        repeat: Infinity,
-                        ease: "easeOut",
-                    }}
-                />
+  return (
+    <foreignObject
+      x={x - 60}
+      y={y - 60}
+      width={140}
+      height={160}
+      style={{ overflow: "visible" }}
+    >
+      <motion.div
+        className="relative flex items-center justify-center will-change-transform"
+        animate={{ y: [0, -7, 0] }}
+        transition={{
+          duration: 2.6,
+          repeat: Infinity,
+          ease: "easeInOut",
+        }}
+      >
+        {/* GPU-composited pulsing ring */}
+        <motion.div
+          className="absolute size-20 rounded-full border border-[#c9a465]/80 will-change-transform"
+          animate={{ scale: [0.95, 1.45, 0.95], opacity: [0.65, 0, 0.65] }}
+          transition={{
+            duration: 2.2,
+            repeat: Infinity,
+            ease: "easeOut",
+          }}
+        />
 
-                {/* Main Marker */}
-                <div className="size-14 bg-white p-[3px] rounded-full relative shadow-2xl">
-                    <div className="bg-primary rounded-full flex items-center justify-center text-xs h-full w-full font-semibold relative z-10 text-white">
-                        {label}
-                    </div>
+        {/* Luxury Obsidian + Gold Pin */}
+        <div className="relative size-14 rounded-full bg-[#0a0e17]/90 p-[3px] ring-2 ring-[#c9a465] shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-md">
+          <div className="relative z-10 flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-[#d9b677] to-[#a98143] font-display text-xs font-bold tracking-wider text-[#0a0e17]">
+            {label}
+          </div>
 
-                    {/* Pointer */}
-                    <div className="bg-white rotate-45 size-6 absolute top-9.5 left-1/2 -translate-x-1/2 shadow-md"></div>
-                </div>
-            </motion.div>
-        </foreignObject>
-    )
-}
+          {/* Pin stem */}
+          <div className="absolute top-10 left-1/2 size-5 -translate-x-1/2 rotate-45 rounded-xs bg-[#c9a465] shadow-md" />
+        </div>
+      </motion.div>
+    </foreignObject>
+  );
+};
 
-export default SvgMarker
+export default SvgMarker;

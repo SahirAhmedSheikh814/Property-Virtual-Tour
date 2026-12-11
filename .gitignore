@@ -10,7 +10,16 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+.vite
+*.tsbuildinfo
 *.local
+.env
+.env.*
+
+# Local PRDs (never commit or push)
+PRDs/
+PRds/
+prds/
 
 # Editor directories and files
 .vscode/*
